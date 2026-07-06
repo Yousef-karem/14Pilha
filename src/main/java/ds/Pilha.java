@@ -1,9 +1,5 @@
 package ds;
 public class Pilha {
-  private static class Celula {
-    Object item;
-    Celula prox;
-  }
   private Celula topo;
   private int    tam;
   // @{\it Opera\c{c}\~oes}@
@@ -11,12 +7,7 @@ public class Pilha {
     this.topo = null; this.tam = 0;
   }
   public void empilha (Object x) {
-    Celula aux = this.topo;
-    
-    this.topo = new Celula ();
-    this.topo.item = x;
-    this.topo.prox = aux;
-    this.tam++;
+    EmpilhaOperacao.empilha (this, x);
   }
   public Object desempilha () throws Exception {
     if (this.vazia ())
@@ -31,5 +22,17 @@ public class Pilha {
   }
   public int tamanho () {
     return this.tam;
+  }
+
+  Celula getTopo () {
+    return this.topo;
+  }
+
+  void setTopo (Celula topo) {
+    this.topo = topo;
+  }
+
+  void incrementarTamanho () {
+    this.tam++;
   }
 }
