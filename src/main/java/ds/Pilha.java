@@ -12,6 +12,7 @@ public class Pilha {
   }
   public void empilha (Object x) {
     Celula aux = this.topo;
+    
     this.topo = new Celula ();
     this.topo.item = x;
     this.topo.prox = aux;
