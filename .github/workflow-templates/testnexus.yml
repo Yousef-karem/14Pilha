@@ -1,0 +1,135 @@
+name: TestNexus Incremental
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "**/*.java"
+      - "pom.xml"
+      - "build.gradle"
+      - "build.gradle.kts"
+      - ".github/workflows/**"
+  pull_request:
+    paths:
+      - "**/*.java"
+      - "pom.xml"
+      - "build.gradle"
+      - "build.gradle.kts"
+      - ".github/workflows/**"
+
+jobs:
+  testnexus-incremental:
+    runs-on: [self-hosted, linux]
+    timeout-minutes: 120
+
+    steps:
+      # Docker Maven leaves root-owned target/ files; checkout fails without this.
+      - name: Fix Docker root-owned workspace files
+        run: |
+          for dir in "$GITHUB_WORKSPACE" "$RUNNER_WORKSPACE"; do
+            if [ -n "$dir" ] && [ -d "$dir" ]; then
+              sudo chown -R "$(id -un):$(id -gn)" "$dir" || true
+            fi
+          done
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Checkout TestNexus tool
+        uses: actions/checkout@v4
+        with:
+          repository: Yousef-karem/Unit-test-demo
+          ref: feature/testnexus-extension
+          path: testnexus-tool
+
+      - name: Restore demo_out cache
+        uses: actions/cache@v4
+        with:
+          path: demo_out
+          key: testnexus-${{ github.repository }}-${{ github.ref_name }}-${{ hashFiles('pom.xml', 'build.gradle', 'build.gradle.kts') }}
+          restore-keys: |
+            testnexus-${{ github.repository }}-${{ github.ref_name }}-
+            testnexus-${{ github.repository }}-
+
+      - name: Install Python dependencies
+        run: |
+          python3 -m venv .venv
+          . .venv/bin/activate
+          python -m pip install --upgrade pip
+          pip install -r testnexus-tool/requirements.txt
+
+      - name: Preflight (Docker, Ollama, analyzer JAR)
+        run: |
+          docker info >/dev/null
+          curl -sf http://127.0.0.1:11434/api/tags >/dev/null
+          test -f testnexus-tool/testnexus-analyzer-1.0.0.jar
+
+      - name: Start TestNexus dashboard
+        run: |
+          . .venv/bin/activate
+          cd testnexus-tool
+          nohup python -m dashboard.server --output-dir ../demo_out --port 8765 > /tmp/testnexus-dashboard.log 2>&1 &
+          echo "Dashboard: http://127.0.0.1:8765" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run TestNexus incremental pipeline
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_BASE_REF: ${{ github.base_ref }}
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
+        run: |
+          . .venv/bin/activate
+          python testnexus-tool/scripts/testnexus_ci.py \
+            --repo . \
+            --tool-script testnexus-tool/llm_coverage_demo.py \
+            --output-dir demo_out \
+            --mode method \
+            --max-targets 10 \
+            --skip-if-no-java-changes \
+            --docker-maven
+
+      - name: Fix workspace ownership after Docker Maven
+        if: always()
+        run: sudo chown -R "$(id -un):$(id -gn)" "$GITHUB_WORKSPACE" || true
+
+      - name: Upload demo_out artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testnexus-demo-out
+          path: demo_out/**
+
+      - name: Post-run viewing instructions
+        if: always()
+        run: |
+          . .venv/bin/activate
+          if [ -f demo_out/LATEST_RUN.json ]; then
+            python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          pointer = json.loads(Path("demo_out/LATEST_RUN.json").read_text(encoding="utf-8"))
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a", encoding="utf-8") as handle:
+                  handle.write(
+                      "\n## View results after this job\n\n"
+                      "The live dashboard stops when the GitHub Actions job ends. "
+                      "On the runner machine, run:\n\n"
+                      "```bash\n"
+                      "python testnexus-tool/scripts/view_results.py --output-dir demo_out --open\n"
+                      "```\n\n"
+                  )
+                  url = pointer.get("dashboard_url")
+                  run_id = pointer.get("run_id")
+                  if url:
+                      handle.write(f"Latest run dashboard: {url}\n\n")
+                  if run_id:
+                      handle.write(f"Latest run id: `{run_id}`\n")
+          PY
+          else
+            echo "No LATEST_RUN.json found (pipeline may have been skipped)." >> "$GITHUB_STEP_SUMMARY"
+          fi

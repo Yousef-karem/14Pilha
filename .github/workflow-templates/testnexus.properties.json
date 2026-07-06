@@ -1,0 +1,6 @@
+{
+  "categories": ["Testing", "Java"],
+  "description": "Run TestNexus incremental test generation on Java changes (requires self-hosted runner with Docker and Ollama).",
+  "file": "testnexus.yml",
+  "iconName": "beaker"
+}
